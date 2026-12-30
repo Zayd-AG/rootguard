@@ -5,7 +5,7 @@ R1 writes an all-zero signature; tools/sign_image.py fills it in from R2 on.
 Every header field can be overridden, so the same tool builds malformed images for
 tests (e.g. --payload-size 0xFFFFFFFF, --load 0xFFFFFFFFFFFFF000, --reserved-byte 5).
 
-  mkimage.py --payload build/stage2.bin --load 0x80200000 -o build/image.bin
+  mkimage.py --payload build/os.bin --load 0x80200000 -o build/image.bin
 """
 import argparse
 import struct

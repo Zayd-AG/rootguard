@@ -1,9 +1,10 @@
 # RootGuard: secure-boot ROM for QEMU `virt` (RV64, M-mode, bare metal).
-#   make          build the ROM, the test stage 2, and the flash images
+#   make          build the ROM, rgOS (stage 2), and the flash images
 #   make run      boot the ROM (build/rom.flash) with build/image.flash (Ctrl-A then X to quit)
 #   make debug    same, halted at reset, waiting for gdb on :1234
 #   make gdb      attach gdb-multiarch to `make debug` (other terminal)
-#   make check    boot tests: valid image + malformed images (tests/smoke.sh)
+#   make check    boot tests (tests/smoke.sh) + a short rgOS demo run (DEMO_SECS=8)
+#   make demo-test     run the rgOS demo in QEMU for DEMO_SECS (default 60) and check it
 #   make fuzz     fuzz the header parser on the host (FUZZ_SECS, default 60)
 #   make fuzz-diff     differential fuzz: v1 parser against the v0 reference
 #   make fuzz-mutants  check the harness catches deliberately broken parsers
@@ -30,9 +31,12 @@ LDFLAGS := $(ARCH) -nostdlib -nostartfiles -static -Wl,--gc-sections \
 
 ROM_SRC    := rom/start.S rom/main.c rom/uart.c rom/flash.c rom/parse.c rom/lib.c \
               rom/verify.c rom/fuses.c rom/libc_shim.c rom/vendor/monocypher.c rom/vendor/monocypher-ed25519.c
-STAGE2_SRC := stage2/start.S stage2/main.c rom/uart.c
+OS_SRC     := os/entry.S os/trap.S os/sched.c os/sync.c os/timer.c os/app.c \
+              rom/uart.c rom/lib.c rom/libc_shim.c
 ROM_OBJ    := $(patsubst %,build/%.o,$(ROM_SRC))
-STAGE2_OBJ := $(patsubst %,build/s2/%.o,$(STAGE2_SRC))
+OS_OBJ     := $(patsubst %,build/os/%.o,$(OS_SRC))
+# Same OS with an extra task that overflows its stack (for the stack-guard test).
+OVF_OBJ    := $(patsubst build/os/os/app.c.o,build/ovf/os/app.c.o,$(OS_OBJ))
 
 LOAD_ADDR ?= 0x80200000
 # Development signing key: generated on first build, git-ignored (keys/*.key).
@@ -43,10 +47,10 @@ QEMU_ARGS := -machine virt -nographic -bios none \
   -drive if=pflash,unit=0,format=raw,file=build/rom.flash \
   -drive if=pflash,unit=1,format=raw,file=build/image.flash
 
-.PHONY: all run debug gdb check clean disasm fuzz fuzz-diff fuzz-mutants prove
+.PHONY: all run debug gdb check demo-test clean disasm fuzz fuzz-diff fuzz-mutants prove
 .SECONDARY:
 
-all: build/rom.flash build/image.flash
+all: build/rom.flash build/image.flash build/os_overflow.bin
 
 build/%.S.o: %.S
 	@mkdir -p $(dir $@)
@@ -60,22 +64,30 @@ build/%.c.o: %.c rom/*.h $(KEY_H)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -c $< -o $@
 
-build/s2/%.S.o: %.S
+build/os/%.S.o: %.S
 	@mkdir -p $(dir $@)
 	$(CC) $(ASFLAGS) -c $< -o $@
 
-build/s2/%.c.o: %.c rom/*.h $(KEY_H)
+build/os/%.c.o: %.c rom/*.h os/*.h $(KEY_H)
 	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS) -c $< -o $@
+	$(CC) $(CFLAGS) -Ios -c $< -o $@
+
+build/ovf/os/app.c.o: os/app.c rom/*.h os/*.h
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -Ios -DRGOS_DEMO_OVERFLOW -c $< -o $@
 
 build/rom.elf: $(ROM_OBJ) link/rom.ld
 	$(CC) $(LDFLAGS) -Wl,-T,link/rom.ld -Wl,-Map,build/rom.map $(ROM_OBJ) -o $@
 	@$(SIZE) $@
 
-build/stage2.elf: $(STAGE2_OBJ) link/stage2.ld
-	$(CC) $(LDFLAGS) -Wl,-T,link/stage2.ld $(STAGE2_OBJ) -o $@
+build/os.elf: $(OS_OBJ) link/os.ld
+	$(CC) $(LDFLAGS) -Wl,-T,link/os.ld -Wl,-Map,build/os.map $(OS_OBJ) -o $@
+	@$(SIZE) $@
 
-build/stage2.bin: build/stage2.elf
+build/os_overflow.elf: $(OVF_OBJ) link/os.ld
+	$(CC) $(LDFLAGS) -Wl,-T,link/os.ld $(OVF_OBJ) -o $@
+
+build/%.bin: build/%.elf
 	$(OBJCOPY) -O binary $< $@
 
 keys/%.key keys/%.pub:
@@ -84,7 +96,7 @@ keys/%.key keys/%.pub:
 $(KEY_H): $(KEY).pub tools/gen_keys.py
 	$(PYTHON) tools/gen_keys.py --header $< $@
 
-build/image.unsigned.bin: build/stage2.bin tools/mkimage.py
+build/image.unsigned.bin: build/os.bin tools/mkimage.py
 	$(PYTHON) tools/mkimage.py --payload $< --load $(LOAD_ADDR) -o $@
 
 build/image.bin: build/image.unsigned.bin $(KEY).key tools/sign_image.py
@@ -92,9 +104,6 @@ build/image.bin: build/image.unsigned.bin $(KEY).key tools/sign_image.py
 
 build/image.flash: build/image.bin tools/mkflash.py
 	$(PYTHON) tools/mkflash.py $< $@
-
-build/rom.bin: build/rom.elf
-	$(OBJCOPY) -O binary $< $@
 
 # ROM image at offset 0; the rest, including the fuse sector, is erased (0xFF).
 # Rebuilding the ROM flash therefore also resets the fuses, like a new device.
@@ -163,8 +172,18 @@ debug: all
 gdb: build/rom.elf
 	$(GDB) -q -x tools/gdbinit build/rom.elf
 
+DEMO_SECS ?= 60
 check: all keys/other.key
 	bash tests/smoke.sh
+	$(MAKE) -s demo-test DEMO_SECS=8
+
+demo-test: all
+	@mkdir -p build/test
+	cp build/rom.flash build/test/demo_rom.flash
+	-timeout $(DEMO_SECS) $(QEMU) -machine virt -nographic -bios none \
+	  -drive if=pflash,unit=0,format=raw,file=build/test/demo_rom.flash \
+	  -drive if=pflash,unit=1,format=raw,file=build/image.flash > build/test/demo.log 2>&1
+	$(PYTHON) tests/check_demo.py build/test/demo.log $(DEMO_SECS) $$(cat build/image.measurement)
 
 clean:
 	rm -rf build

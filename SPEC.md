@@ -218,11 +218,11 @@ Estimates assume about 10–15 hours per week.
 - **Done when:** 100% of goals are proved for the in-scope files, or every remaining goal is documented with a reason. **Done: 451 / 451 goals**; 208 properties fully validated, 2 under a stated assumption (inline `fence` assigns nothing). Assumptions and proof-driven code changes are in `docs/R5_NOTES.md`.
 
 ### R6 — rgOS (5–6 days)
-- [ ] Trap vector + CLINT timer interrupt printing ticks.
-- [ ] Context switch between two tasks (cooperative `yield` first, then preemptive).
-- [ ] Priority scheduler, sleep, mutex, message queue, and stack canaries.
-- [ ] The demo app, including the `attest` task printing the ROM's measurement.
-- **Done when:** the demo runs for 60 s in QEMU with no canary trips, and a test checks the interleaving output.
+- [x] Trap vector + CLINT timer interrupt printing ticks.
+- [x] Context switch between two tasks (cooperative `yield` first, then preemptive). *(One trap path for both: `ecall` and the timer interrupt.)*
+- [x] Priority scheduler, sleep, mutex, message queue, and stack canaries.
+- [x] The demo app, including the `attest` task printing the ROM's measurement.
+- **Done when:** the demo runs for 60 s in QEMU with no canary trips, and a test checks the interleaving output. **Done:** `make demo-test` passes 16/16 checks over 60 s, and `make check` adds a test that a deliberate overflow trips the canary. See `docs/R6_NOTES.md`.
 
 ### R7 — Test suite, CI, write-up (2–3 days)
 - [ ] All Section 6.3 tests in pytest. `make test` runs them.
