@@ -32,6 +32,8 @@ _start:
     addi    t2, t2, 8
     j       5b
 6:
+    /* .data includes .ramfunc code (the fuse writer): make the copy fetchable. */
+    fence.i
     /* Zero .bss (8-byte aligned at both ends, see rom.ld). */
     la      t0, __bss_start
     la      t1, __bss_end

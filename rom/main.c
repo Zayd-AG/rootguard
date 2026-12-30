@@ -1,10 +1,11 @@
 /* RootGuard ROM boot flow (SPEC.md 5.1): copy header, parse, copy payload, verify the
- * signature over the RAM copy, measure, jump. Rollback (R3) is not in yet. Every
- * failure ends in rg_fail(), which wipes what was copied and never jumps.
+ * signature over the RAM copy, check and raise the rollback counter, measure, jump.
+ * Every failure ends in rg_fail(), which wipes what was copied and never jumps.
  */
 #include <stdint.h>
 
 #include "flash.h"
+#include "fuses.h"
 #include "lib.h"
 #include "parse.h"
 #include "platform.h"
@@ -94,7 +95,16 @@ __attribute__((noreturn)) void rom_main(uint64_t hartid, uint64_t dtb) {
   /* 4. Verify the signature over the RAM copy: what is checked is what will run (P1, P5). */
   if (rg_verify(g_hdr, payload, img.payload_size, RG_PUBKEY) != 0) rg_fail("E_SIG");
 
-  /* 5. (R3: rollback check against the fuses goes here.) */
+  /* 5. Anti-rollback (P2), only now that the version field is known to be signed.
+   *    Equal versions boot; a newer one raises the counter before it runs, so a
+   *    crash in the new image cannot reopen the door to the old one. */
+  uint32_t fuse = rg_fuse_read();
+  put_kv("fuses  ", fuse);
+  if (img.fw_version < fuse) rg_fail(rg_status_name(RG_E_ROLLBACK));
+  if (img.fw_version > fuse) {
+    if (rg_fuse_raise(img.fw_version) != 0) rg_fail("E_FUSE");
+    put_kv("fuses->", rg_fuse_read());
+  }
 
   /* 6. Measure exactly the bytes that will execute (P4). */
   rg_measure(g_hdr, payload, img.payload_size, g_measurement);

@@ -33,6 +33,7 @@ SECTIONS
 
   .data : ALIGN(8) {
     __data_start = .;
+    *(.ramfunc .ramfunc.*)       /* code that must run from RAM (fuses.c) */
     *(.data .data.* .sdata .sdata.*)
     . = ALIGN(8);
     __data_end = .;

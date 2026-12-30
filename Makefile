@@ -25,7 +25,7 @@ LDFLAGS := $(ARCH) -nostdlib -nostartfiles -static -Wl,--gc-sections \
            -Wl,--no-warn-rwx-segments
 
 ROM_SRC    := rom/start.S rom/main.c rom/uart.c rom/flash.c rom/parse.c rom/lib.c \
-              rom/verify.c rom/vendor/monocypher.c rom/vendor/monocypher-ed25519.c
+              rom/verify.c rom/fuses.c rom/vendor/monocypher.c rom/vendor/monocypher-ed25519.c
 STAGE2_SRC := stage2/start.S stage2/main.c rom/uart.c
 ROM_OBJ    := $(patsubst %,build/%.o,$(ROM_SRC))
 STAGE2_OBJ := $(patsubst %,build/s2/%.o,$(STAGE2_SRC))

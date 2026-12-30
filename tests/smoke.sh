@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Boot smoke tests: boot the ROM in QEMU against a valid signed image and a set of
-# malformed or badly signed ones, and check the UART output. The full pytest suite
+# Boot smoke tests: boot the ROM in QEMU against a valid signed image, a set of
+# malformed or badly signed ones, and rollback sequences on one persistent device, and check the UART output. The full pytest suite
 # comes in R7. Run via `make check` (it builds the ROM, images and both keys first).
 set -uo pipefail
 cd "$(dirname "$0")/.."
@@ -12,10 +12,18 @@ mkdir -p "$T"
 pass=0 fail=0
 DEV_ID=$($PY -c 'import sys; sys.path.insert(0, "tools"); from gen_keys import key_id; print(hex(key_id(open("keys/dev.pub","rb").read())))')
 
-# boot NAME FLASH_FILE: run QEMU for up to 3 s, store UART output in $T/NAME.log
+# Each boot gets its own copy of the ROM flash (and so a fresh, all-zero fuse counter)
+# unless it names a device file to reuse: the fuses persist in that file across boots.
+DEV=$(mktemp -d)
+trap 'rm -rf "$DEV"' EXIT
+new_device() { cp build/rom.flash "$DEV/$1.flash"; }
+
+# boot NAME FLASH_FILE [DEVICE]: run QEMU for up to 3 s, store UART output in $T/NAME.log
 boot() {
+  local dev=${3:-}
+  if [ -z "$dev" ]; then dev=_$1; new_device "$dev"; fi
   timeout 3 "$QEMU" -machine virt -nographic -bios none \
-    -drive if=pflash,unit=0,format=raw,file=build/rom.flash \
+    -drive if=pflash,unit=0,format=raw,file="$DEV/$dev.flash" \
     -drive if=pflash,unit=1,format=raw,file="$2" > "$T/$1.log" 2>&1
 }
 
@@ -104,6 +112,47 @@ expect wrong_key "RG FAIL E_KEY" "hello from stage 2"
 image wrong_key_lies other --keep-key-id -- --key-id "$DEV_ID"; flash wrong_key_lies
 boot wrong_key_lies "$T/wrong_key_lies.flash"
 expect wrong_key_lies "RG FAIL E_SIG" "hello from stage 2"
+
+# ---- anti-rollback: one device, several boots; the counter lives in its flash file
+for v in 2 3 5; do image "v$v" dev -- --fw-version "$v"; flash "v$v"; done
+new_device rb
+boot rb1_v3 "$T/v3.flash" rb
+expect rb1_v3 "fuses-> = 0x0000000000000003"
+expect rb1_v3 "hello from stage 2"
+boot rb2_v2 "$T/v2.flash" rb            # older image after a v3 boot
+expect rb2_v2 "RG FAIL E_ROLLBACK" "hello from stage 2"
+boot rb3_v3 "$T/v3.flash" rb            # same version again: still boots, no change
+expect rb3_v3 "hello from stage 2" "fuses->"
+boot rb4_v5 "$T/v5.flash" rb
+expect rb4_v5 "fuses-> = 0x0000000000000005"
+boot rb5_v3 "$T/v3.flash" rb            # v3 is now too old as well
+expect rb5_v3 "RG FAIL E_ROLLBACK" "hello from stage 2"
+expect rb5_v3 "fuses   = 0x0000000000000005"
+
+# a rejected image never touches the counter: unsigned v9, then v3 must still be judged at 5
+image v9_unsigned none -- --fw-version 9 --key-id "$DEV_ID"; flash v9_unsigned
+boot rb6_v9_unsigned "$T/v9_unsigned.flash" rb
+expect rb6_v9_unsigned "RG FAIL E_SIG" "fuses"
+boot rb7_v5 "$T/v5.flash" rb
+expect rb7_v5 "hello from stage 2" "fuses->"
+
+# a version past the end of the fuse sector (2^21 bits) is refused, counter untouched
+image vmax dev -- --fw-version 0x200001; flash vmax
+boot rb8_vmax "$T/vmax.flash" rb
+expect rb8_vmax "RG FAIL E_FUSE" "hello from stage 2"
+boot rb9_v5 "$T/v5.flash" rb
+expect rb9_v5 "fuses   = 0x0000000000000005"
+
+# a fresh device accepts a version that spans many fuse words (bits 0..99 blown)
+image v100 dev -- --fw-version 100; flash v100
+new_device big
+boot big1 "$T/v100.flash" big
+expect big1 "fuses-> = 0x0000000000000064"
+boot big2 "$T/v100.flash" big
+expect big2 "fuses   = 0x0000000000000064" "fuses->"
+[ "$(xxd -s 0x1FC0000 -l 16 -p "$DEV/big.flash")" = "000000000000000000000000f0ffffff" ] \
+  && { echo "PASS  fuse_bits            100 bits blown, rest erased"; pass=$((pass + 1)); } \
+  || { echo "FAIL  fuse_bits            $(xxd -s 0x1FC0000 -l 16 -p "$DEV/big.flash")"; fail=$((fail + 1)); }
 
 echo "---- $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

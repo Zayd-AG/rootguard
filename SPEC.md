@@ -201,8 +201,9 @@ Estimates assume about 10–15 hours per week.
 - **Done when:** valid images boot, and the bad-signature and wrong-key images halt. **Done:** `make check` runs 22 checks over 18 boots, all pass. ROM text grew from 2.3 KB to 22.8 KB, almost all Monocypher.
 
 ### R3 — Anti-rollback fuses (2 days)
-- [ ] `fuses.c`: read the counter, and do a monotonic increment using CFI flash program commands on pflash unit 0 (or a simpler "append-only log of version records" if the CFI commands prove painful; document the choice).
-- [ ] The rollback test passes across QEMU restarts, because the fuse file persists.
+- [x] `fuses.c`: read the counter, and do a monotonic increment using CFI flash program commands on pflash unit 0 (or a simpler "append-only log of version records" if the CFI commands prove painful; document the choice). *(CFI program commands with a thermometer encoding, one bit per version; the write routine runs from RAM. Design and findings in `docs/R3_NOTES.md`.)*
+- [x] The rollback test passes across QEMU restarts, because the fuse file persists. *(9-boot sequence on one device file; `make check` is now 36 checks, all pass.)*
+- **Finding:** QEMU's flash model lets a programmed 0 go back to 1, unlike real NOR flash. Checked in gdb: a forced all-ones write erased the counter, and the ROM's readback caught it (`E_FUSE`). On QEMU, monotonicity rests on the ROM code alone, so R5 should cover `rg_fuse_raise` as well as the parser.
 
 ### R4 — Fuzz the parser, then harden it (2–3 days)
 - [ ] Host build of `parse.c` + libFuzzer harness + seed corpus.
