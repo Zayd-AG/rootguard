@@ -52,17 +52,19 @@
 |---|---|---|
 | UART0 (NS16550A) | `0x1000_0000` | console |
 | CLINT | `0x0200_0000` (mtimecmp `+0x4000`, mtime `+0xBFF8`) | timer interrupts |
-| pflash unit 0 | `0x2000_0000` (32 MiB) | **"fuse"/NV region**: rollback counter and boot log |
+| pflash unit 0 | `0x2000_0000` (32 MiB) | **the ROM itself**, executing in place; its last 256 KiB sector (`0x21FC_0000`) is the **"fuse"/NV region** (rollback counter, boot log). Only the ROM writes here. |
 | pflash unit 1 | `0x2200_0000` (32 MiB) | **firmware image** (attacker-controlled) |
-| DRAM | `0x8000_0000` | ROM loaded here (`-bios none -kernel rom.elf`); stage-2 load window above it |
+| DRAM | `0x8000_0000` | ROM `.data`/`.bss`/stack (1 MiB); stage-2 load window `[0x8020_0000, 0x87E0_0000)` (QEMU's device tree sits at `0x87E0_0000`) |
 
 Launch example:
 ```
-qemu-system-riscv64 -machine virt -nographic -bios none -kernel build/rom.elf \
-  -drive if=pflash,unit=0,format=raw,file=fuses.bin \
-  -drive if=pflash,unit=1,format=raw,file=image.signed.bin
+qemu-system-riscv64 -machine virt -nographic -bios none \
+  -drive if=pflash,unit=0,format=raw,file=build/rom.flash \
+  -drive if=pflash,unit=1,format=raw,file=build/image.flash
 ```
 (pflash files must be exactly 32 MiB. `tools/mkflash.py` pads them.)
+
+**Design change found in R1:** the first plan loaded the ROM into DRAM with `-kernel` and used pflash unit 0 only for fuses. But whenever pflash unit 0 is attached, QEMU's reset stub jumps to `0x2000_0000` instead of the kernel. So the ROM now executes in place from unit 0, like a real mask ROM, with `.data` copied to RAM at boot. Consequence for R3: NOR flash can't be read while it is being programmed, so the fuse-write routine must run from RAM.
 
 ---
 
@@ -186,10 +188,10 @@ Estimates assume about 10–15 hours per week.
 - **Done when:** `make run` prints the banner, and `make debug` attaches gdb. **Done.**
 
 ### R1 — Flash, image tooling, unsigned load-and-jump (2–3 days)
-- [ ] `mkflash.py` builds 32 MiB pflash files. `flash.c` offers bounds-checked read accessors.
-- [ ] A naive v0 parser (written plainly, committed as-is for the fuzzing story).
-- [ ] Copy the payload to RAM and jump. The payload is a tiny stage 2 that prints "hello from stage 2".
-- **Done when:** the ROM boots an *unsigned* stage 2 from pflash.
+- [x] `mkflash.py` builds 32 MiB pflash files. `flash.c` offers bounds-checked read accessors. *(Plus `mkimage.py`, which can also build malformed images for tests.)*
+- [x] A naive v0 parser (written plainly, committed as-is for the fuzzing story).
+- [x] Copy the payload to RAM and jump. The payload is a tiny stage 2 that prints "hello from stage 2". *(`make check`: 16 boot tests, 1 valid + 15 malformed, all pass.)*
+- **Done when:** the ROM boots an *unsigned* stage 2 from pflash. **Done.**
 
 ### R2 — Signatures & measured boot (3 days)
 - [ ] Vendor Monocypher. `gen_keys.py` and `sign_image.py`. The public key is embedded in the ROM at build time (generated header).

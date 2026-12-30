@@ -1,4 +1,4 @@
-/* RootGuard ROM reset vector (M-mode, RV64).
+/* RootGuard ROM reset vector (M-mode, RV64), executing in place from flash.
  *
  * Entered from QEMU's reset stub with a0 = mhartid, a1 = device-tree pointer.
  * Only hart 0 boots; any other hart parks in wfi with interrupts off.
@@ -21,6 +21,17 @@ _start:
     /* gp-relative addressing is not used (no __global_pointer$); set the stack. */
     la      sp, __stack_top
 
+    /* Copy .data from flash to RAM (8-byte aligned at both ends, see rom.ld). */
+    la      t0, __data_start
+    la      t1, __data_end
+    la      t2, __data_load
+5:  bgeu    t0, t1, 6f
+    ld      t3, 0(t2)
+    sd      t3, 0(t0)
+    addi    t0, t0, 8
+    addi    t2, t2, 8
+    j       5b
+6:
     /* Zero .bss (8-byte aligned at both ends, see rom.ld). */
     la      t0, __bss_start
     la      t1, __bss_end

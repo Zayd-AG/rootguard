@@ -6,7 +6,7 @@
 
 ## What runs at reset (seen in gdb, `make debug` + `make gdb`)
 
-QEMU doesn't start at `_start`. The hart begins at a **6-instruction reset stub at `0x1000`**, which QEMU generates:
+QEMU doesn't start at `_start`. *(R0 loaded the ROM into DRAM with `-kernel`; from R1 on, the ROM runs from pflash unit 0 and the stub jumps to `0x20000000` instead. See the design note in SPEC.md section 3.)* The hart begins at a **6-instruction reset stub at `0x1000`**, which QEMU generates:
 
 ```
 0x1000: auipc t0,0x0          # t0 = 0x1000

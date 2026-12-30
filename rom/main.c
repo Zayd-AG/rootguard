@@ -1,7 +1,14 @@
-/* RootGuard ROM, R0: bring-up. Prints the banner and the reset-time machine state,
- * then halts. The secure-boot flow (SPEC.md 5.1) replaces the halt in R1/R2. */
+/* RootGuard ROM boot flow (SPEC.md 5.1).
+ *
+ * R1 (this version): parse the header, copy the payload to RAM, jump. No signature,
+ * rollback or measurement yet; those are R2 and R3. Every failure ends in rg_fail(),
+ * which never jumps.
+ */
 #include <stdint.h>
 
+#include "flash.h"
+#include "lib.h"
+#include "parse.h"
 #include "platform.h"
 #include "uart.h"
 
@@ -12,7 +19,7 @@
     v_;                                                  \
   })
 
-extern char __rom_end[], __stack_top[];
+extern char __rom_flash_end[], __rom_ram_end[];
 
 static void put_kv(const char *k, uint64_t v) {
   uart_puts("  ");
@@ -35,6 +42,17 @@ __attribute__((noreturn)) static void halt(void) {
   for (;;) __asm__ volatile("wfi");
 }
 
+/* RAM the ROM has written payload bytes into; wiped on any failure. */
+static uint64_t g_dirty_lo, g_dirty_len;
+
+__attribute__((noreturn)) static void rg_fail(const char *code) {
+  if (g_dirty_len) rg_memset((void *)(uintptr_t)g_dirty_lo, 0, g_dirty_len);
+  uart_puts("RG FAIL ");
+  uart_puts(code);
+  uart_puts("\n");
+  halt();
+}
+
 __attribute__((noreturn)) void rom_main(uint64_t hartid, uint64_t dtb) {
   uart_init();
   uart_puts("\nRootGuard ROM v0\n");
@@ -43,13 +61,36 @@ __attribute__((noreturn)) void rom_main(uint64_t hartid, uint64_t dtb) {
   put_isa(csr_read(misa));
   put_kv("mstatus", csr_read(mstatus));
   put_kv("mtvec  ", csr_read(mtvec));
-  put_kv("rom_end", (uint64_t)(uintptr_t)__rom_end);
-  if ((uint64_t)(uintptr_t)__rom_end > RG_ROM_BASE + RG_ROM_SIZE) {
-    uart_puts("RG FAIL ROM_TOO_BIG\n");
-    halt();
-  }
-  uart_puts("RG HALT (no image loader yet)\n");
-  halt();
+  put_kv("rom_end", (uint64_t)(uintptr_t)__rom_flash_end);
+  if ((uint64_t)(uintptr_t)__rom_flash_end > RG_FUSE_BASE ||
+      (uint64_t)(uintptr_t)__rom_ram_end > RG_ROM_RAM_BASE + RG_ROM_RAM_SIZE)
+    rg_fail("ROM_TOO_BIG");
+
+  /* 1. Parse: the only code that reads raw header bytes. */
+  const rg_policy_t policy = {.ram_lo = RG_RAM_LO, .ram_hi = RG_RAM_HI, .key_id = RG_KEY_ID};
+  rg_image_t img;
+  rg_status_t st = rg_parse_header(flash_base(), flash_size(), &policy, &img);
+  if (st != RG_OK) rg_fail(rg_status_name(st));
+  uart_puts("RG image\n");
+  put_kv("size   ", img.payload_size);
+  put_kv("version", img.fw_version);
+  put_kv("load   ", img.load_addr);
+  put_kv("entry  ", img.load_addr + img.entry_offset);
+
+  /* 2. Copy the payload to its (validated) load address. */
+  g_dirty_lo = img.load_addr;
+  g_dirty_len = img.payload_size;
+  if (flash_copy((void *)(uintptr_t)img.load_addr, RG_HDR_SIZE, img.payload_size) != 0)
+    rg_fail("E_SIZE");
+
+  /* 3. (R2: verify the signature over the RAM copy. R3: rollback. R2: measure.) */
+
+  /* 4. Hand off. fence.i makes the copied bytes visible to instruction fetch. */
+  uart_puts("RG OK (unsigned, R1)\n");
+  __asm__ volatile("fence.i" ::: "memory");
+  void (*entry)(uint64_t) = (void (*)(uint64_t))(uintptr_t)(img.load_addr + img.entry_offset);
+  entry(0);  /* a0 = measurement pointer from R2 on; 0 = none */
+  rg_fail("STAGE2_RETURNED");
 }
 
 /* Called from rom_trap_entry in start.S: any trap in the ROM is fatal. */

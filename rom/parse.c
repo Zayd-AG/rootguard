@@ -1,0 +1,71 @@
+/* RootGuard image header parser, v0: the first, straightforward version.
+ *
+ * Kept as written for the R4 fuzzing comparison (SPEC.md 6.1, "honesty rule"):
+ * whatever the fuzzer finds or doesn't find in this version is reported as is.
+ */
+#include "parse.h"
+
+static uint16_t le16(const uint8_t *p) {
+  return (uint16_t)(p[0] | (p[1] << 8));
+}
+
+static uint32_t le32(const uint8_t *p) {
+  return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) |
+         ((uint32_t)p[3] << 24);
+}
+
+static uint64_t le64(const uint8_t *p) {
+  return (uint64_t)le32(p) | ((uint64_t)le32(p + 4) << 32);
+}
+
+rg_status_t rg_parse_header(const uint8_t *flash, size_t flash_len,
+                            const rg_policy_t *policy, rg_image_t *out) {
+  if (flash_len < RG_HDR_SIZE) return RG_E_SIZE;
+
+  if (flash[0] != 'R' || flash[1] != 'G' || flash[2] != 'F' || flash[3] != 'W')
+    return RG_E_MAGIC;
+  if (le16(flash + RG_OFF_HDR_VERSION) != RG_HDR_VERSION) return RG_E_VERSION;
+  if (le16(flash + RG_OFF_HDR_SIZE) != RG_HDR_SIZE) return RG_E_SIZE;
+
+  uint32_t size = le32(flash + RG_OFF_PAYLOAD_SZ);
+  if (size == 0 || size > RG_MAX_PAYLOAD) return RG_E_SIZE;
+  /* size <= 1 MiB here, so this sum cannot overflow */
+  if (RG_HDR_SIZE + (size_t)size > flash_len) return RG_E_SIZE;
+
+  uint64_t load = le64(flash + RG_OFF_LOAD_ADDR);
+  if (policy->ram_hi < policy->ram_lo || policy->ram_hi - policy->ram_lo < size)
+    return RG_E_LOADADDR;
+  if (load < policy->ram_lo || load > policy->ram_hi - size) return RG_E_LOADADDR;
+
+  uint32_t entry = le32(flash + RG_OFF_ENTRY);
+  if (entry >= size || entry % 4 != 0) return RG_E_ENTRY;
+
+  uint32_t key_id = le32(flash + RG_OFF_KEY_ID);
+  if (key_id != policy->key_id) return RG_E_KEY;
+
+  for (unsigned i = 0; i < RG_RESERVED_LEN; ++i)
+    if (flash[RG_OFF_RESERVED + i] != 0) return RG_E_RESERVED;
+
+  out->payload_size = size;
+  out->fw_version = le32(flash + RG_OFF_FW_VERSION);
+  out->load_addr = load;
+  out->entry_offset = entry;
+  out->key_id = key_id;
+  return RG_OK;
+}
+
+const char *rg_status_name(rg_status_t st) {
+  switch (st) {
+    case RG_OK:          return "OK";
+    case RG_E_MAGIC:     return "E_MAGIC";
+    case RG_E_VERSION:   return "E_VERSION";
+    case RG_E_SIZE:      return "E_SIZE";
+    case RG_E_LOADADDR:  return "E_LOADADDR";
+    case RG_E_ENTRY:     return "E_ENTRY";
+    case RG_E_KEY:       return "E_KEY";
+    case RG_E_RESERVED:  return "E_RESERVED";
+    case RG_E_SIG:       return "E_SIG";
+    case RG_E_ROLLBACK:  return "E_ROLLBACK";
+  }
+  return "E_UNKNOWN";
+}
