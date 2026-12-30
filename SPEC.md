@@ -206,10 +206,10 @@ Estimates assume about 10–15 hours per week.
 - **Finding:** QEMU's flash model lets a programmed 0 go back to 1, unlike real NOR flash. Checked in gdb: a forced all-ones write erased the counter, and the ROM's readback caught it (`E_FUSE`). On QEMU, monotonicity rests on the ROM code alone, so R5 should cover `rg_fuse_raise` as well as the parser.
 
 ### R4 — Fuzz the parser, then harden it (2–3 days)
-- [ ] Host build of `parse.c` + libFuzzer harness + seed corpus.
-- [ ] Run ≥ 30 min. Log every crash or UB finding with a minimized reproducer in `fuzz/findings/`.
-- [ ] Rewrite the parser as v1: an overflow-safe arithmetic helper, a single validated output struct, and no raw-header use after parsing.
-- **Done when:** the v1 parser survives ≥ 30 min / ≥ 10⁸ execs with no findings, and the README documents the v0 findings honestly.
+- [x] Host build of `parse.c` + libFuzzer harness + seed corpus. *(Plus a 128-bit contract oracle, a boundary-policy input mode, and `make fuzz-mutants`: 6/6 deliberately broken parsers caught. That check exposed two weaknesses in my first harness, both fixed; see `docs/R4_NOTES.md`.)*
+- [x] Run ≥ 30 min. Log every crash or UB finding with a minimized reproducer in `fuzz/findings/`. *(v0: 30 min, 4.9 × 10⁸ execs, **no findings**; `fuzz/findings/README.md` says so.)*
+- [x] Rewrite the parser as v1: an overflow-safe arithmetic helper, a single validated output struct, and no raw-header use after parsing. *(decode → validate → publish; `range_within` helper; differential fuzz against v0: 4.0 × 10⁸ execs, no difference.)*
+- **Done when:** the v1 parser survives ≥ 30 min / ≥ 10⁸ execs with no findings, and the README documents the v0 findings honestly. **Done:** v1, 30 min, 4.8 × 10⁸ execs, no findings. README write-up is part of R7; the honest account is in `docs/R4_NOTES.md`.
 
 ### R5 — Formal proof (4–5 days; the hardest milestone)
 - [ ] Install Frama-C and prove a toy function first (e.g. `ct_memcmp`).

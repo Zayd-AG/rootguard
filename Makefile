@@ -4,6 +4,9 @@
 #   make debug    same, halted at reset, waiting for gdb on :1234
 #   make gdb      attach gdb-multiarch to `make debug` (other terminal)
 #   make check    boot tests: valid image + malformed images (tests/smoke.sh)
+#   make fuzz     fuzz the header parser on the host (FUZZ_SECS, default 60)
+#   make fuzz-diff     differential fuzz: v1 parser against the v0 reference
+#   make fuzz-mutants  check the harness catches deliberately broken parsers
 
 CROSS   ?= riscv64-unknown-elf-
 CC      := $(CROSS)gcc
@@ -39,7 +42,7 @@ QEMU_ARGS := -machine virt -nographic -bios none \
   -drive if=pflash,unit=0,format=raw,file=build/rom.flash \
   -drive if=pflash,unit=1,format=raw,file=build/image.flash
 
-.PHONY: all run debug gdb check clean disasm
+.PHONY: all run debug gdb check clean disasm fuzz fuzz-diff fuzz-mutants
 .SECONDARY:
 
 all: build/rom.flash build/image.flash
@@ -96,6 +99,41 @@ build/rom.bin: build/rom.elf
 # Rebuilding the ROM flash therefore also resets the fuses, like a new device.
 build/rom.flash: build/rom.bin tools/mkflash.py
 	$(PYTHON) tools/mkflash.py $< $@
+
+# ---- host fuzzing (clang + libFuzzer). Ubuntu 26.04's clang picks an incomplete GCC 16
+# directory with no libstdc++, so point it at GCC 15's.
+FUZZ_CC    ?= clang
+FUZZ_GCC   ?= /usr/lib/gcc/x86_64-linux-gnu/15
+FUZZ_FLAGS := --gcc-install-dir=$(FUZZ_GCC) -g -O1 \
+              -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=all -Irom
+FUZZ_SECS  ?= 60
+FUZZ_RUN    = -dict=fuzz/parse.dict -use_value_profile=1 -max_total_time=$(FUZZ_SECS) -print_final_stats=1
+
+build/fuzz/seeds: fuzz/make_seeds.py
+	$(PYTHON) fuzz/make_seeds.py $@ && touch $@
+
+build/fuzz/fuzz_parse: fuzz/fuzz_parse.c fuzz/input.h rom/parse.c rom/parse.h
+	@mkdir -p $(dir $@)
+	$(FUZZ_CC) $(FUZZ_FLAGS) fuzz/fuzz_parse.c rom/parse.c -o $@
+
+build/fuzz/fuzz_diff: fuzz/fuzz_diff.c fuzz/input.h rom/parse.c fuzz/ref/parse_v0.c rom/parse.h
+	@mkdir -p $(dir $@)
+	$(FUZZ_CC) $(FUZZ_FLAGS) -c fuzz/ref/parse_v0.c -Drg_parse_header=rg_parse_header_v0 \
+	  -Drg_status_name=rg_status_name_v0 -o build/fuzz/parse_v0.o
+	$(FUZZ_CC) $(FUZZ_FLAGS) fuzz/fuzz_diff.c rom/parse.c build/fuzz/parse_v0.o -o $@
+
+fuzz: build/fuzz/fuzz_parse build/fuzz/seeds
+	@mkdir -p build/fuzz/corpus build/fuzz/artifacts
+	build/fuzz/fuzz_parse $(FUZZ_RUN) -artifact_prefix=build/fuzz/artifacts/ \
+	  build/fuzz/corpus build/fuzz/seeds
+
+fuzz-diff: build/fuzz/fuzz_diff build/fuzz/seeds
+	@mkdir -p build/fuzz/corpus_diff build/fuzz/artifacts
+	build/fuzz/fuzz_diff $(FUZZ_RUN) -artifact_prefix=build/fuzz/artifacts/diff- \
+	  build/fuzz/corpus_diff build/fuzz/seeds
+
+fuzz-mutants: build/fuzz/seeds
+	$(PYTHON) fuzz/mutants.py 60
 
 disasm: build/rom.elf
 	$(OBJDUMP) -d $< > build/rom.dis
