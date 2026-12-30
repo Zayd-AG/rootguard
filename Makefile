@@ -3,7 +3,8 @@
 #   make run      boot the ROM (build/rom.flash) with build/image.flash (Ctrl-A then X to quit)
 #   make debug    same, halted at reset, waiting for gdb on :1234
 #   make gdb      attach gdb-multiarch to `make debug` (other terminal)
-#   make check    boot tests (tests/smoke.sh) + a short rgOS demo run (DEMO_SECS=8)
+#   make test     pytest + QEMU suite (tests/): adversarial boots, rollback, rgOS (8 s demo)
+#   make check    same as make test
 #   make demo-test     run the rgOS demo in QEMU for DEMO_SECS (default 60) and check it
 #   make fuzz     fuzz the header parser on the host (FUZZ_SECS, default 60)
 #   make fuzz-diff     differential fuzz: v1 parser against the v0 reference
@@ -50,7 +51,7 @@ QEMU_ARGS := -machine virt -nographic -bios none \
   -drive if=pflash,unit=0,format=raw,file=build/rom.flash \
   -drive if=pflash,unit=1,format=raw,file=build/image.flash
 
-.PHONY: all run debug gdb check demo-test clean disasm fuzz fuzz-diff fuzz-mutants prove
+.PHONY: all run debug gdb check test smoke demo-test clean disasm fuzz fuzz-diff fuzz-mutants prove
 .SECONDARY:
 
 all: build/rom.flash build/image.flash build/os_overflow.bin build/os_inversion.bin \
@@ -199,9 +200,14 @@ gdb: build/rom.elf
 	$(GDB) -q -x tools/gdbinit build/rom.elf
 
 DEMO_SECS ?= 60
-check: all keys/other.key
+test: all keys/other.key
+	$(PYTHON) -m pytest -q -p no:cacheprovider tests/
+
+check: test
+
+# The original shell version of the boot tests (R1-R6), kept for reference.
+smoke: all keys/other.key
 	bash tests/smoke.sh
-	$(MAKE) -s demo-test DEMO_SECS=8
 
 demo-test: all
 	@mkdir -p build/test

@@ -225,7 +225,7 @@ Estimates assume about 10–15 hours per week.
 - **Done when:** the demo runs for 60 s in QEMU with no canary trips, and a test checks the interleaving output. **Done:** `make demo-test` passes 16/16 checks over 60 s, and `make check` adds a test that a deliberate overflow trips the canary. See `docs/R6_NOTES.md`. **Stretch done:** priority inheritance (inversion test: the high-priority task waits 4 ticks with it, 104 without).
 
 ### R7 — Test suite, CI, write-up (2–3 days)
-- [ ] All Section 6.3 tests in pytest. `make test` runs them.
+- [x] All Section 6.3 tests in pytest. `make test` runs them. *(33 tests, about 30 s: `tests/test_boot.py`, `tests/test_demo.py`. "Truncated" ends in `E_SIG`, not `E_SIZE`: QEMU's flash is a fixed 32 MiB, so the claimed bytes exist.)*
 - [ ] GitHub Actions: build, QEMU tests, 60 s fuzz smoke, `make prove`.
 - [ ] README: threat model, boot-flow diagram, fuzz findings (v0 → v1), proof summary, limitations, and a demo GIF of valid vs malicious boots.
 - [ ] Final resume bullets with real numbers.
