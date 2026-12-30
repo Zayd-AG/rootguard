@@ -1,0 +1,24 @@
+# gdb-multiarch script for `make gdb` (attach to `make debug`).
+set architecture riscv:rv64
+set confirm off
+set pagination off
+target remote :1234
+
+# QEMU starts in its own reset stub at 0x1000, which jumps to _start (0x80000000).
+define regs-reset
+  printf "pc      = 0x%lx\n", $pc
+  printf "mhartid = 0x%lx\n", $mhartid
+  printf "mstatus = 0x%lx\n", $mstatus
+  printf "mtvec   = 0x%lx\n", $mtvec
+  printf "misa    = 0x%lx\n", $misa
+end
+
+echo \n== at reset (QEMU reset stub) ==\n
+regs-reset
+x/6i $pc
+
+break _start
+continue
+echo \n== at _start ==\n
+regs-reset
+echo \nUse `si` to single-step, `regs-reset` to print the machine CSRs, `c` to boot.\n

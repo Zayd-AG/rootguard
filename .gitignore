@@ -1,0 +1,14 @@
+build/
+*.o
+*.elf
+*.bin
+__pycache__/
+.venv/
+fuzz/corpus/
+crash-*
+leak-*
+timeout-*
+.frama-c/
+*.swp
+.vscode/
+.idea/
