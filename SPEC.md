@@ -226,9 +226,9 @@ Estimates assume about 10–15 hours per week.
 
 ### R7 — Test suite, CI, write-up (2–3 days)
 - [x] All Section 6.3 tests in pytest. `make test` runs them. *(33 tests, about 30 s: `tests/test_boot.py`, `tests/test_demo.py`. "Truncated" ends in `E_SIG`, not `E_SIZE`: QEMU's flash is a fixed 32 MiB, so the claimed bytes exist.)*
-- [ ] GitHub Actions: build, QEMU tests, 60 s fuzz smoke, `make prove`.
-- [ ] README: threat model, boot-flow diagram, fuzz findings (v0 → v1), proof summary, limitations, and a demo GIF of valid vs malicious boots.
-- [ ] Final resume bullets with real numbers.
+- [x] GitHub Actions: build, QEMU tests, 60 s fuzz smoke, `make prove`. *(`.github/workflows/ci.yml`. Not yet run on GitHub, since the repo has no remote. The test and fuzz jobs were run in an `ubuntu:24.04` container, the runner OS: build, tests, and 60 s fuzz plus 60 s differential all pass. The prove job is the same `make prove` that passes locally.)*
+- [x] README: threat model, boot-flow diagram, fuzz findings (v0 → v1), proof summary, limitations, and a demo GIF of valid vs malicious boots. *(The GIF replays real recorded QEMU output: `make demo-gif`.)*
+- [x] Final resume bullets with real numbers (section 8).
 
 **Total:** about 4 weeks.
 
@@ -240,10 +240,10 @@ Estimates assume about 10–15 hours per week.
 
 ---
 
-## 8. Resume bullets (fill in after R7)
-- *Built RootGuard, a bare-metal RISC-V secure-boot ROM in C (QEMU virt) with Ed25519 signature verification, anti-rollback fuses, and a measured-boot chain, handing off to a custom preemptive RTOS with priority scheduling, mutexes, and message queues.*
-- *Fuzzed the attacker-facing image parser with libFuzzer/ASan ([N] bugs found in v0), then proved the hardened parser free of runtime errors with Frama-C WP ([G]/[G] goals discharged).*
-- *Automated [T] adversarial boot scenarios (rollback, integer overflow, address wrap, bad signatures) in CI with pytest-driven QEMU.*
+## 8. Resume bullets (filled in after R7, real numbers)
+- *Built RootGuard, a bare-metal RISC-V secure-boot ROM in C (QEMU virt, M-mode, execute-in-place) with Ed25519 signature verification, one-way anti-rollback fuses and measured boot, handing off to a custom 5 KB preemptive RTOS with priority scheduling, priority-inheritance mutexes, message queues and stack canaries.*
+- *Fuzzed the attacker-facing image parser with libFuzzer + ASan/UBSan and a 128-bit contract oracle (1.37 billion inputs across v0, v1 and a v0-vs-v1 differential run, no findings; harness validated by catching 6/6 planted bugs), then proved it free of runtime errors with Frama-C WP (451/451 goals, including that the fuse writer can only clear bits).*
+- *Automated 34 QEMU boot scenarios in pytest (integer overflow, address wrap, tampered and wrongly signed images, rollback, stack overflow, priority inversion), run with a fuzz smoke test and the proof in GitHub Actions CI.*
 
 ## 9. Interview talking points this project prepares
 Reset vectors and linker scripts, memory-mapped I/O, interrupts and trap handling, context switching, scheduling and priority inversion, chain of trust and measured boot, time-of-check/time-of-use, integer-overflow-safe parsing, constant-time comparison, fuzzing vs formal proof (what each can and can't show), and why NVIDIA moved security firmware toward provable languages.
