@@ -17,23 +17,30 @@ PYTHON  ?= python3
 ARCH    := -march=rv64imac_zicsr_zifencei -mabi=lp64 -mcmodel=medany
 CFLAGS  := $(ARCH) -O2 -g -std=c11 -Wall -Wextra -Werror \
            -ffreestanding -fno-builtin -fno-common -fno-pic -fno-stack-protector \
-           -ffunction-sections -fdata-sections -Irom
+           -ffunction-sections -fdata-sections -Irom -Ibuild/gen
+# Monocypher is vendored unmodified: same target flags, but not held to our warnings.
+VENDOR_CFLAGS := $(filter-out -Werror -Wextra,$(CFLAGS))
 ASFLAGS := $(ARCH) -g
 LDFLAGS := $(ARCH) -nostdlib -nostartfiles -static -Wl,--gc-sections \
            -Wl,--no-warn-rwx-segments
 
-ROM_SRC    := rom/start.S rom/main.c rom/uart.c rom/flash.c rom/parse.c rom/lib.c
+ROM_SRC    := rom/start.S rom/main.c rom/uart.c rom/flash.c rom/parse.c rom/lib.c \
+              rom/verify.c rom/vendor/monocypher.c rom/vendor/monocypher-ed25519.c
 STAGE2_SRC := stage2/start.S stage2/main.c rom/uart.c
 ROM_OBJ    := $(patsubst %,build/%.o,$(ROM_SRC))
 STAGE2_OBJ := $(patsubst %,build/s2/%.o,$(STAGE2_SRC))
 
 LOAD_ADDR ?= 0x80200000
+# Development signing key: generated on first build, git-ignored (keys/*.key).
+KEY       ?= keys/dev
+KEY_H     := build/gen/rg_key.h
 # The ROM runs from pflash unit 0 (QEMU's reset stub jumps there); no -kernel.
 QEMU_ARGS := -machine virt -nographic -bios none \
   -drive if=pflash,unit=0,format=raw,file=build/rom.flash \
   -drive if=pflash,unit=1,format=raw,file=build/image.flash
 
 .PHONY: all run debug gdb check clean disasm
+.SECONDARY:
 
 all: build/rom.flash build/image.flash
 
@@ -41,7 +48,11 @@ build/%.S.o: %.S
 	@mkdir -p $(dir $@)
 	$(CC) $(ASFLAGS) -c $< -o $@
 
-build/%.c.o: %.c rom/*.h
+build/rom/vendor/%.c.o: rom/vendor/%.c rom/vendor/*.h
+	@mkdir -p $(dir $@)
+	$(CC) $(VENDOR_CFLAGS) -c $< -o $@
+
+build/%.c.o: %.c rom/*.h $(KEY_H)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -c $< -o $@
 
@@ -49,7 +60,7 @@ build/s2/%.S.o: %.S
 	@mkdir -p $(dir $@)
 	$(CC) $(ASFLAGS) -c $< -o $@
 
-build/s2/%.c.o: %.c rom/*.h
+build/s2/%.c.o: %.c rom/*.h $(KEY_H)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -c $< -o $@
 
@@ -63,8 +74,17 @@ build/stage2.elf: $(STAGE2_OBJ) link/stage2.ld
 build/stage2.bin: build/stage2.elf
 	$(OBJCOPY) -O binary $< $@
 
-build/image.bin: build/stage2.bin tools/mkimage.py
+keys/%.key keys/%.pub:
+	$(PYTHON) tools/gen_keys.py keys/$*
+
+$(KEY_H): $(KEY).pub tools/gen_keys.py
+	$(PYTHON) tools/gen_keys.py --header $< $@
+
+build/image.unsigned.bin: build/stage2.bin tools/mkimage.py
 	$(PYTHON) tools/mkimage.py --payload $< --load $(LOAD_ADDR) -o $@
+
+build/image.bin: build/image.unsigned.bin $(KEY).key tools/sign_image.py
+	$(PYTHON) tools/sign_image.py --key $(KEY).key $< -o $@ > build/image.measurement
 
 build/image.flash: build/image.bin tools/mkflash.py
 	$(PYTHON) tools/mkflash.py $< $@
@@ -89,7 +109,7 @@ debug: all
 gdb: build/rom.elf
 	$(GDB) -q -x tools/gdbinit build/rom.elf
 
-check: all
+check: all keys/other.key
 	bash tests/smoke.sh
 
 clean:

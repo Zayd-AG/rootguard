@@ -2,6 +2,8 @@ build/
 *.o
 *.elf
 *.bin
+# dev signing keys: generated per clone by `make`, never committed
+keys/
 __pycache__/
 .venv/
 fuzz/corpus/

@@ -9,4 +9,10 @@ void stage2_main(uint64_t measurement_ptr) {
   uart_puts("  a0 (measurement ptr) = ");
   uart_put_hex(measurement_ptr);
   uart_puts("\n");
+  if (measurement_ptr) {
+    const uint8_t *m = (const uint8_t *)(uintptr_t)measurement_ptr;
+    uart_puts("stage 2 attests ");
+    for (int i = 0; i < 32; ++i) uart_put_byte(m[i]);
+    uart_puts("\n");
+  }
 }

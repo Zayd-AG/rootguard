@@ -45,12 +45,13 @@ typedef enum {
 #define RG_OFF_SIGNATURE   64
 #define RG_SIGNATURE_LEN   64
 
-/* Where a payload may be loaded: [ram_lo, ram_hi). Passed in rather than hard-coded
- * so the host fuzzer and the proof can use the same parser. */
+/* Platform policy, passed in rather than hard-coded so the host fuzzer and the proof
+ * can use the same parser. */
 typedef struct {
-  uint64_t ram_lo;
+  uint64_t ram_lo;       /* payload must load inside [ram_lo, ram_hi) */
   uint64_t ram_hi;
-  uint32_t key_id;   /* the key this ROM trusts */
+  uint64_t storage_len;  /* bytes of flash holding header + payload */
+  uint32_t key_id;       /* the key this ROM trusts */
 } rg_policy_t;
 
 /* The only view of the image the rest of the ROM may use. */
@@ -62,9 +63,11 @@ typedef struct {
   uint32_t key_id;
 } rg_image_t;
 
-/* Parse and validate the header at the start of `flash` (flash_len readable bytes).
- * Writes *out only on RG_OK. Does not check the signature or the rollback counter. */
-rg_status_t rg_parse_header(const uint8_t *flash, size_t flash_len,
+/* Parse and validate a header. `hdr` has hdr_len readable bytes (at least RG_HDR_SIZE
+ * are needed); the ROM passes its RAM copy of the header, so the fields it validates
+ * are the bytes the signature covers. Writes *out only on RG_OK. Does not check the
+ * signature or the rollback counter. */
+rg_status_t rg_parse_header(const uint8_t *hdr, size_t hdr_len,
                             const rg_policy_t *policy, rg_image_t *out);
 
 const char *rg_status_name(rg_status_t st);

@@ -42,7 +42,7 @@
 | Emulator | `qemu-system-riscv` (`qemu-system-riscv64 -machine virt`; part of `qemu-system-misc` before Ubuntu 26.04) | target platform |
 | Debugger | `gdb-multiarch` + QEMU `-s -S` | step through boot |
 | Crypto | Monocypher (vendored single `.c/.h`; BSD-2 / CC0) | Ed25519 verify (`crypto_eddsa_check`) and BLAKE2b, or SHA-512 via `monocypher-ed25519` |
-| Host signing | Python 3 + `cryptography` (or `pynacl`) | `tools/sign_image.py` |
+| Host signing | Python 3 + `cryptography` (Ubuntu's `python3-cryptography`; no pip install needed) | `tools/gen_keys.py`, `tools/sign_image.py` |
 | Fuzzing | clang + libFuzzer (`-fsanitize=fuzzer,address,undefined`) | parser fuzzing |
 | Proof | Frama-C (via `opam install frama-c`, or apt) + Alt-Ergo / Z3 | WP proofs |
 | Tests | pytest drives QEMU and checks UART output | integration tests |
@@ -121,7 +121,8 @@ rootguard/
 ### 5.1 Boot flow (ROM)
 ```
 RESET → init (sp, bss, uart) → print banner
- → parse header from flash (bounds-checked accessors only)
+ → copy the 128-byte header flash → RAM once; everything below reads only this copy
+ → parse the RAM header (bounds-checked accessors only)
  → copy payload flash → RAM at validated load_addr
  → verify Ed25519 over (header[0..64) ‖ RAM copy)       // P5: verify what runs
  → read fuse counter; if fw_version < counter → FAIL
@@ -194,10 +195,10 @@ Estimates assume about 10–15 hours per week.
 - **Done when:** the ROM boots an *unsigned* stage 2 from pflash. **Done.**
 
 ### R2 — Signatures & measured boot (3 days)
-- [ ] Vendor Monocypher. `gen_keys.py` and `sign_image.py`. The public key is embedded in the ROM at build time (generated header).
-- [ ] Copy-then-verify, failure paths, and the `RG FAIL <code>` state.
-- [ ] Measurement chain, with the host tool computing the expected value.
-- **Done when:** valid images boot, and the bad-signature and wrong-key images halt.
+- [x] Vendor Monocypher. `gen_keys.py` and `sign_image.py`. The public key is embedded in the ROM at build time (generated header). *(Monocypher 4.0.3, unmodified, in `rom/vendor/` with its tarball hash. key_id = first 4 bytes of SHA-512(public key). Dev keys are generated on first build and git-ignored.)*
+- [x] Copy-then-verify, failure paths, and the `RG FAIL <code>` state. *(The header is also copied to RAM before parsing, so the parsed, signed and measured header bytes are one buffer. On failure the copied payload range is wiped; checked in gdb: the load window reads back as zeros after `E_SIG`.)*
+- [x] Measurement chain, with the host tool computing the expected value. *(The ROM prints it and passes `a0 = &measurement`; stage 2 prints what it received; both must equal `sign_image.py`'s value.)*
+- **Done when:** valid images boot, and the bad-signature and wrong-key images halt. **Done:** `make check` runs 22 checks over 18 boots, all pass. ROM text grew from 2.3 KB to 22.8 KB, almost all Monocypher.
 
 ### R3 — Anti-rollback fuses (2 days)
 - [ ] `fuses.c`: read the counter, and do a monotonic increment using CFI flash program commands on pflash unit 0 (or a simpler "append-only log of version records" if the CFI commands prove painful; document the choice).

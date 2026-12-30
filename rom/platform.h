@@ -21,6 +21,5 @@
 #define RG_RAM_LO       0x80200000UL  /* stage-2 load window: [RAM_LO, RAM_HI) */
 #define RG_RAM_HI       0x87E00000UL  /* QEMU puts the device tree at 0x87E00000, the
                                          last 2 MiB of the default 128 MiB: keep out */
-#define RG_KEY_ID       1u            /* replaced by the generated key header in R2 */
 
 #endif

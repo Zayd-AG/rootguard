@@ -18,9 +18,10 @@ static uint64_t le64(const uint8_t *p) {
   return (uint64_t)le32(p) | ((uint64_t)le32(p + 4) << 32);
 }
 
-rg_status_t rg_parse_header(const uint8_t *flash, size_t flash_len,
+rg_status_t rg_parse_header(const uint8_t *hdr, size_t hdr_len,
                             const rg_policy_t *policy, rg_image_t *out) {
-  if (flash_len < RG_HDR_SIZE) return RG_E_SIZE;
+  const uint8_t *flash = hdr;  /* (R1 parsed straight from flash; R2 passes a RAM copy) */
+  if (hdr_len < RG_HDR_SIZE) return RG_E_SIZE;
 
   if (flash[0] != 'R' || flash[1] != 'G' || flash[2] != 'F' || flash[3] != 'W')
     return RG_E_MAGIC;
@@ -29,8 +30,9 @@ rg_status_t rg_parse_header(const uint8_t *flash, size_t flash_len,
 
   uint32_t size = le32(flash + RG_OFF_PAYLOAD_SZ);
   if (size == 0 || size > RG_MAX_PAYLOAD) return RG_E_SIZE;
-  /* size <= 1 MiB here, so this sum cannot overflow */
-  if (RG_HDR_SIZE + (size_t)size > flash_len) return RG_E_SIZE;
+  /* header + payload must fit in the flash (written as a subtraction: no overflow) */
+  if (policy->storage_len < RG_HDR_SIZE || policy->storage_len - RG_HDR_SIZE < size)
+    return RG_E_SIZE;
 
   uint64_t load = le64(flash + RG_OFF_LOAD_ADDR);
   if (policy->ram_hi < policy->ram_lo || policy->ram_hi - policy->ram_lo < size)

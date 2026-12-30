@@ -44,8 +44,14 @@ void uart_puts(const char *s) {
   }
 }
 
+static const char digits[] = "0123456789abcdef";
+
+void uart_put_byte(uint8_t v) {
+  uart_putc(digits[v >> 4]);
+  uart_putc(digits[v & 0xF]);
+}
+
 void uart_put_hex(uint64_t v) {
-  static const char digits[] = "0123456789abcdef";
   uart_puts("0x");
   for (int shift = 60; shift >= 0; shift -= 4) uart_putc(digits[(v >> shift) & 0xF]);
 }
