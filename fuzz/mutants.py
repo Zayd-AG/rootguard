@@ -26,8 +26,8 @@ MUTANTS = {
     "short_header": ("if (hdr_len < RG_HDR_SIZE) return RG_E_SIZE;",
                      "if (hdr_len < 64) return RG_E_SIZE;"),
     # skips the first reserved byte
-    "reserved_skip": ("for (unsigned i = 0; i < RG_RESERVED_LEN; ++i) acc",
-                      "for (unsigned i = 1; i < RG_RESERVED_LEN; ++i) acc"),
+    "reserved_skip": ("for (unsigned i = 0; i < RG_RESERVED_LEN; ++i)\n    if (hdr",
+                      "for (unsigned i = 1; i < RG_RESERVED_LEN; ++i)\n    if (hdr"),
     # an inverted RAM window (hi < lo) is no longer rejected
     "inverted_window": ("  if (hi < lo) return 0;\n", ""),
 }

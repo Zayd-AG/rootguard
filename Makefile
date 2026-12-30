@@ -7,6 +7,7 @@
 #   make fuzz     fuzz the header parser on the host (FUZZ_SECS, default 60)
 #   make fuzz-diff     differential fuzz: v1 parser against the v0 reference
 #   make fuzz-mutants  check the harness catches deliberately broken parsers
+#   make prove    Frama-C/WP proof of parse.c, flash.c, lib.c, fuses.c (Docker)
 
 CROSS   ?= riscv64-unknown-elf-
 CC      := $(CROSS)gcc
@@ -28,7 +29,7 @@ LDFLAGS := $(ARCH) -nostdlib -nostartfiles -static -Wl,--gc-sections \
            -Wl,--no-warn-rwx-segments
 
 ROM_SRC    := rom/start.S rom/main.c rom/uart.c rom/flash.c rom/parse.c rom/lib.c \
-              rom/verify.c rom/fuses.c rom/vendor/monocypher.c rom/vendor/monocypher-ed25519.c
+              rom/verify.c rom/fuses.c rom/libc_shim.c rom/vendor/monocypher.c rom/vendor/monocypher-ed25519.c
 STAGE2_SRC := stage2/start.S stage2/main.c rom/uart.c
 ROM_OBJ    := $(patsubst %,build/%.o,$(ROM_SRC))
 STAGE2_OBJ := $(patsubst %,build/s2/%.o,$(STAGE2_SRC))
@@ -42,7 +43,7 @@ QEMU_ARGS := -machine virt -nographic -bios none \
   -drive if=pflash,unit=0,format=raw,file=build/rom.flash \
   -drive if=pflash,unit=1,format=raw,file=build/image.flash
 
-.PHONY: all run debug gdb check clean disasm fuzz fuzz-diff fuzz-mutants
+.PHONY: all run debug gdb check clean disasm fuzz fuzz-diff fuzz-mutants prove
 .SECONDARY:
 
 all: build/rom.flash build/image.flash
@@ -134,6 +135,21 @@ fuzz-diff: build/fuzz/fuzz_diff build/fuzz/seeds
 
 fuzz-mutants: build/fuzz/seeds
 	$(PYTHON) fuzz/mutants.py 60
+
+# ---- formal proof (Frama-C 34.0 + Alt-Ergo 2.4.3 in the official Docker image).
+# proof/why3.conf fixes the image's Alt-Ergo detection (see the file and docs/R5_NOTES.md).
+FRAMAC_IMAGE ?= framac/frama-c:34.0
+PROVE_FILES  := rom/parse.c rom/flash.c rom/lib.c rom/fuses.c
+PROVE_FLAGS  := -wp -wp-rte -wp-prover alt-ergo -wp-timeout 60 -wp-par 12 -wp-cache none \
+                -cpp-extra-args=-Irom
+
+prove:
+	@mkdir -p build
+	docker run --rm -e WHY3CONFIG=/src/proof/why3.conf -v "$(CURDIR)":/src -w /src \
+	  $(FRAMAC_IMAGE) frama-c $(PROVE_FLAGS) $(PROVE_FILES) -then -report \
+	  > build/prove.log 2>&1
+	$(PYTHON) proof/summarize.py build/prove.log > proof/REPORT.txt
+	@cat proof/REPORT.txt
 
 disasm: build/rom.elf
 	$(OBJDUMP) -d $< > build/rom.dis

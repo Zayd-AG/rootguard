@@ -12,6 +12,6 @@ size_t flash_size(void);
 
 /* Copy flash[off .. off+len) to dst. Returns 0 on success, -1 if the range is not
  * entirely inside the flash (checked without overflow). */
-int flash_copy(void *dst, size_t off, size_t len);
+int flash_copy(uint8_t *dst, size_t off, size_t len);
 
 #endif

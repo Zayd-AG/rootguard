@@ -150,7 +150,7 @@ FAIL(code) → print "RG FAIL <code>" → zero RAM window → wfi loop (never ju
 - **Honesty rule:** write the parser naturally first and keep that version in git history. Record whatever the fuzzer *actually* finds (including "nothing", if so). Do not plant bugs to make the story better.
 
 ### 6.2 Formal proof (Frama-C)
-- `make prove` runs `frama-c -wp -wp-rte -wp-prover alt-ergo,z3 rom/parse.c rom/ct.c rom/flash.c`.
+- `make prove` runs `frama-c -wp -wp-rte -wp-prover alt-ergo` on `rom/parse.c rom/flash.c rom/lib.c rom/fuses.c` in the `framac/frama-c:34.0` image. (Z3 isn't in that image; Alt-Ergo alone proves every goal.)
 - ACSL contracts, for example:
   - `requires \valid_read(buf + (0 .. len-1));`
   - `assigns *out;`
@@ -212,10 +212,10 @@ Estimates assume about 10–15 hours per week.
 - **Done when:** the v1 parser survives ≥ 30 min / ≥ 10⁸ execs with no findings, and the README documents the v0 findings honestly. **Done:** v1, 30 min, 4.8 × 10⁸ execs, no findings. README write-up is part of R7; the honest account is in `docs/R4_NOTES.md`.
 
 ### R5 — Formal proof (4–5 days; the hardest milestone)
-- [ ] Install Frama-C and prove a toy function first (e.g. `ct_memcmp`).
-- [ ] Annotate `flash.c` accessors, then `parse.c`. Iterate on loop invariants and overflow-safe arithmetic until WP discharges every goal.
-- [ ] `make prove` prints a summary (goals proved / total). Commit the report.
-- **Done when:** 100% of goals are proved for the in-scope files, or every remaining goal is documented with a reason.
+- [x] Install Frama-C and prove a toy function first (e.g. `ct_memcmp`). *(Ubuntu 26.04 has no Frama-C package: official Docker image `framac/frama-c:34.0`. No `ct.c` exists, since the only secret comparison is inside Monocypher, so the toy was `range_within`.)*
+- [x] Annotate `flash.c` accessors, then `parse.c`. Iterate on loop invariants and overflow-safe arithmetic until WP discharges every goal. *(Also `lib.c` and `fuses.c`; the fuse proof shows every fuse write only clears bits, closing the gap R3 found in QEMU's flash model.)*
+- [x] `make prove` prints a summary (goals proved / total). Commit the report. *(`proof/REPORT.txt`.)*
+- **Done when:** 100% of goals are proved for the in-scope files, or every remaining goal is documented with a reason. **Done: 451 / 451 goals**; 208 properties fully validated, 2 under a stated assumption (inline `fence` assigns nothing). Assumptions and proof-driven code changes are in `docs/R5_NOTES.md`.
 
 ### R6 — rgOS (5–6 days)
 - [ ] Trap vector + CLINT timer interrupt printing ticks.

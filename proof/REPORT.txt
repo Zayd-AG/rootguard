@@ -1,0 +1,20 @@
+RootGuard proof report (make prove)
+Frama-C 34.0, WP with -wp-rte, Alt-Ergo 2.4.3
+Files: rom/parse.c rom/flash.c rom/lib.c rom/fuses.c
+
+Proved goals:  451 / 451
+  Terminating:      10
+  Unreachable:      10
+  Qed:             329 (0.64ms-11ms-245ms)
+  Alt-Ergo 2.4.3:  102 (0.50ms-238ms-12.5s)
+
+Property status (-report):
+   208 Completely validated
+     2 Locally validated
+   210 Total
+
+Validated only under these assumptions (not provable from C):
+  Assigns ("rom/fuses.c", line 66): Assigns nothing at assembly ("rom/fuses.c", line 89)
+  Default behavior: Assigns nothing at assembly ("rom/fuses.c", line 89)
+
+RESULT: ALL GOALS PROVED

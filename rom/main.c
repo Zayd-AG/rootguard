@@ -49,7 +49,7 @@ static uint8_t g_hdr[RG_HDR_SIZE];       /* the only copy of the header the ROM 
 static uint8_t g_measurement[32];        /* handed to stage 2 in a0 */
 
 __attribute__((noreturn)) static void rg_fail(const char *code) {
-  if (g_dirty_len) rg_memset((void *)(uintptr_t)g_dirty_lo, 0, g_dirty_len);
+  if (g_dirty_len) rg_memset((volatile uint8_t *)(uintptr_t)g_dirty_lo, 0, g_dirty_len);
   uart_puts("RG FAIL ");
   uart_puts(code);
   uart_puts("\n");
