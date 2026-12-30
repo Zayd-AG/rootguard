@@ -1,0 +1,72 @@
+# RootGuard CI. Three jobs, all on GitHub's hosted Ubuntu 24.04 runners:
+#   test   build the ROM and rgOS, then the pytest + QEMU suite (adversarial boots,
+#          rollback, fuses, rgOS checks and an 8 s demo run)
+#   fuzz   60 s libFuzzer smoke run of the header parser (ASan + UBSan), plus 60 s of
+#          v1-vs-v0 differential fuzzing; any crash or contract violation fails the job
+#          and is uploaded as an artifact
+#   prove  Frama-C/WP proof (`make prove`, official Frama-C 34.0 Docker image); fails
+#          unless every goal is proved, and uploads proof/REPORT.txt
+# Signing keys are generated fresh in each job (keys/ is never committed).
+name: ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install toolchain, QEMU, Python
+        run: bash ci/install-deps.sh
+      - name: Build ROM, rgOS and images
+        run: make all keys/other.key
+      - name: pytest + QEMU
+        run: make test
+      - name: Keep the boot logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-logs
+          path: build/test/
+
+  fuzz:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install clang and libFuzzer
+        run: bash ci/install-deps.sh
+      - name: Fuzz the parser (60 s)
+        run: make fuzz FUZZ_SECS=60
+      - name: Differential fuzz, v1 vs v0 (60 s)
+        run: make fuzz-diff FUZZ_SECS=60
+      - name: Keep any crashing inputs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-artifacts
+          path: build/fuzz/artifacts/
+
+  prove:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Python
+        run: sudo apt-get update -q && sudo apt-get install -y --no-install-recommends python3
+      - name: Frama-C/WP (make prove)
+        run: make prove
+      - name: Keep the proof report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: proof-report
+          path: |
+            proof/REPORT.txt
+            build/prove.log

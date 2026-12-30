@@ -1,6 +1,7 @@
 # RootGuard: secure-boot ROM for QEMU `virt` (RV64, M-mode, bare metal).
 #   make          build the ROM, rgOS (stage 2), and the flash images
-#   make run      boot the ROM (build/rom.flash) with build/image.flash (Ctrl-A then X to quit)
+#   make run      boot the ROM on build/board.flash (a copy of build/rom.flash whose fuses
+#                 persist across runs) with build/image.flash (Ctrl-A then X to quit)
 #   make debug    same, halted at reset, waiting for gdb on :1234
 #   make gdb      attach gdb-multiarch to `make debug` (other terminal)
 #   make test     pytest + QEMU suite (tests/): adversarial boots, rollback, rgOS (8 s demo)
@@ -10,6 +11,7 @@
 #   make fuzz-diff     differential fuzz: v1 parser against the v0 reference
 #   make fuzz-mutants  check the harness catches deliberately broken parsers
 #   make prove    Frama-C/WP proof of parse.c, flash.c, lib.c, fuses.c (Docker)
+#   make demo-gif record real QEMU boots and render docs/demo.gif (needs python3-pil)
 
 CROSS   ?= riscv64-unknown-elf-
 CC      := $(CROSS)gcc
@@ -48,10 +50,10 @@ KEY       ?= keys/dev
 KEY_H     := build/gen/rg_key.h
 # The ROM runs from pflash unit 0 (QEMU's reset stub jumps there); no -kernel.
 QEMU_ARGS := -machine virt -nographic -bios none \
-  -drive if=pflash,unit=0,format=raw,file=build/rom.flash \
+  -drive if=pflash,unit=0,format=raw,file=build/board.flash \
   -drive if=pflash,unit=1,format=raw,file=build/image.flash
 
-.PHONY: all run debug gdb check test smoke demo-test clean disasm fuzz fuzz-diff fuzz-mutants prove
+.PHONY: all run debug gdb check test smoke demo-test demo-gif clean disasm fuzz fuzz-diff fuzz-mutants prove
 .SECONDARY:
 
 all: build/rom.flash build/image.flash build/os_overflow.bin build/os_inversion.bin \
@@ -137,10 +139,17 @@ build/image.flash: build/image.bin tools/mkflash.py
 build/rom.flash: build/rom.bin tools/mkflash.py
 	$(PYTHON) tools/mkflash.py $< $@
 
+# The board `make run` / `make debug` boot. QEMU writes fuse updates back into this file,
+# so it is a copy: build/rom.flash stays a factory-fresh image for the tests. A new ROM
+# build gives a new board.
+build/board.flash: build/rom.flash
+	cp $< $@
+
 # ---- host fuzzing (clang + libFuzzer). Ubuntu 26.04's clang picks an incomplete GCC 16
-# directory with no libstdc++, so point it at GCC 15's.
+# directory with no libstdc++, so point it at the system gcc's own (15 there, 13 on the
+# Ubuntu 24.04 CI runners).
 FUZZ_CC    ?= clang
-FUZZ_GCC   ?= /usr/lib/gcc/x86_64-linux-gnu/15
+FUZZ_GCC   ?= $(patsubst %/,%,$(dir $(shell gcc -print-libgcc-file-name)))
 FUZZ_FLAGS := --gcc-install-dir=$(FUZZ_GCC) -g -O1 \
               -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=all -Irom
 FUZZ_SECS  ?= 60
@@ -187,13 +196,16 @@ prove:
 	$(PYTHON) proof/summarize.py build/prove.log > proof/REPORT.txt
 	@cat proof/REPORT.txt
 
+demo-gif: all
+	$(PYTHON) tools/record_demo.py
+
 disasm: build/rom.elf
 	$(OBJDUMP) -d $< > build/rom.dis
 
-run: all
+run: all build/board.flash
 	$(QEMU) $(QEMU_ARGS)
 
-debug: all
+debug: all build/board.flash
 	$(QEMU) $(QEMU_ARGS) -s -S
 
 gdb: build/rom.elf

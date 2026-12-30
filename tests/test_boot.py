@@ -152,12 +152,20 @@ def test_rollback_sequence(lab, dev_key_id):
     assert fuses(b) == 5
 
 
+def test_new_board_fuses_are_erased(lab):
+    """A new board (a copy of build/rom.flash) has an erased fuse sector: counter 0."""
+    dev = lab.device("fresh")
+    assert dev.fuse_bytes(4096) == b"\xff" * 4096
+    b = lab.boot(lab.image("v1", fw_version=1), dev)
+    assert fuses(b) == 0 and "fuses-> = 0x0000000000000001" in b
+
+
 def test_fuse_bits_span_words(lab):
     """Version 100 blows bits 0..99 (thermometer code): three full words and 4 bits."""
     dev = lab.device("big")
     img = lab.image("v100", fw_version=100)
     b = lab.boot(img, dev)
-    assert "fuses-> = 0x0000000000000064" in b
+    assert fuses(b) == 0 and "fuses-> = 0x0000000000000064" in b
     b = lab.boot(img, dev)
     assert fuses(b) == 100 and "fuses->" not in b
     assert dev.fuse_bytes().hex() == "000000000000000000000000f0ffffff"
