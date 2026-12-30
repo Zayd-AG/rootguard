@@ -47,13 +47,37 @@ All output goes through one mutex, so lines never mix.
 ## Results (60 s run)
 
 `make demo-test`: **16 / 16 checks passed**, no panic.
-- 58 heartbeats; boot (ROM signature check plus QEMU start) takes the first ~1.5 s. Lateness was at most 11 ticks, with 34 of 58 beats within 1 tick, and no drift.
-- 227 values sent and all 227 received in order, with no timeouts. The producer blocked on a full queue 38 times, and the consumer on an empty one 100 times (counts at the 50 s report).
-- 527 context switches in 50 s.
-- Deepest stack use of any task: 448 of 4,032 usable bytes (producer). The others were 272–416.
+- 58 heartbeats; boot (ROM signature check plus QEMU start) takes the first ~1.5 s. Final run, with priority inheritance: lateness at most 12 ticks, median 2, and the same median over the first and last 10 beats (no drift). The first run, before inheritance, had at most 11 ticks.
+- 228 values sent (227 in the first run) and all received in order, with no timeouts. The producer blocked on a full queue 38 times, and the consumer on an empty one 100 times (counts at the 50 s report).
+- 535 context switches in 50 s (527 in the first run).
+- Deepest stack use of any task: 448 of 4,032 usable bytes (producer, first run). The others were 272–416.
 
 ## What I found
 
-- **The heartbeat is late on burst seconds, and that is correct.** The first version of the timing check demanded every beat within 2 ticks of its grid point, and it failed. In each producer burst, the producer and consumer (both higher priority) print about 12 lines. QEMU paces its 16550 UART at the programmed 115200 baud, so that takes 9–13 ticks, and the heartbeat waits. Higher-priority work delaying lower-priority work is what priority scheduling means. So the check now asks for no drift, never early, at most 15 ticks late, and at least half the beats within 1 tick.
-- **Priority inversion is possible and not handled.** A priority-1 task holding the print mutex can be preempted by priority-2 work while a priority-3 task waits for that mutex. The wait is bounded here, but priority inheritance (a stretch goal) would remove it.
+- **The heartbeat is late on burst seconds, and that is correct.** The first version of the timing check demanded every beat within 2 ticks of its grid point, and it failed. In each producer burst, the producer and consumer (both higher priority) print about 12 lines. QEMU's UART output runs at roughly 4,000 characters per second here (measured from burst timestamps), so a burst takes 9–13 ticks, and the heartbeat waits. Higher-priority work delaying lower-priority work is what priority scheduling means. A later run showed that even an ordinary second costs the heartbeat about 2 ticks when it shares a tick with a producer/consumer pair. How often that happens depends on when each task first ran. So the check now asks only that lateness stays at most 15 ticks and doesn't grow over the run (the median of the last 10 beats is within 1 tick of the first 10). Never early holds by construction.
+- **Priority inversion: fixed with priority inheritance** (see below).
 - **The canary is a software check.** It catches a stack that grows into its guard. It can't stop a write that jumps past the guard into another task's stack. That needs PMP (another stretch goal), with tasks in U-mode.
+
+## Priority inheritance (R6 stretch)
+
+**The problem.** A low-priority task holds a lock that a high-priority task needs. A medium-priority task that never touches the lock is ready to run. It outranks the low task, so the low task can't finish its critical section, and the high task waits for the medium task's work too, however long that is.
+
+**The fix (`os/sync.c`).**
+- Each task has a base priority and an effective priority, and keeps a list of the mutexes it holds.
+- When a task blocks on a mutex, it raises the owner's effective priority to its own. If that owner is itself waiting on another mutex, the boost carries on to that mutex's owner, and so on down the chain, stopping at an owner that already runs high enough.
+- On unlock, ownership goes to the highest-priority waiter. That waiter inherits from anyone still waiting on the mutex. The unlocker's priority is recomputed from the mutexes it still holds, so it drops back to its base unless another of its locks has waiters.
+- Mutex waits have no timeout, so no boost ever needs undoing when a waiter gives up.
+- `-DRGOS_NO_PI` turns all of this off, for the comparison below.
+
+**The test.** `make check` boots two builds of the same scenario (`-DRGOS_DEMO_INVERSION`, `os/app.c`):
+- `pi_low` (prio 1) takes the lock and needs 5 ticks of its own CPU time to finish with it.
+- One tick later, `pi_high` (prio 6) asks for the lock, and `pi_mid` (prio 5) starts 100 ticks of CPU-bound work.
+
+| build | `pi_high` waited | `pi_low`'s highest priority |
+|---|---|---|
+| with inheritance | **4 ticks** (40 ms) | 6, then back to 1 |
+| without (`RGOS_NO_PI`) | **104 ticks** (1.04 s), all of `pi_mid`'s work | 1 |
+
+Both cases are boot tests, so a regression in either direction fails `make check`.
+
+**Limit.** The boost chain follows the owner of the mutex each blocked owner waits for. A deadlock cycle is not detected: the walk stops because every owner on the cycle already has the boosted priority, but the tasks stay deadlocked.

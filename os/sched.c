@@ -37,6 +37,7 @@ void irq_restore(uint64_t saved) {
 }
 
 tcb_t *sched_current(void) { return &g_tasks[g_cur]; }
+tcb_t *os_task(unsigned i) { return i < g_ntasks ? &g_tasks[i] : 0; }
 uint64_t os_ticks(void) { return g_ticks; }
 uint64_t os_switches(void) { return g_switches; }
 
@@ -67,6 +68,9 @@ int task_create(const char *name, task_fn fn, void *arg, unsigned prio) {
   t->sp = (uintptr_t)frame;
   t->name = name;
   t->prio = prio;
+  t->base_prio = prio;
+  t->held = 0;
+  t->waiting_mutex = 0;
   t->wait_obj = 0;
   t->has_deadline = 0;
   t->stack_lo = st;

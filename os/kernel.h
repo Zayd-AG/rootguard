@@ -21,10 +21,15 @@ typedef void (*task_fn)(void *arg);
 
 typedef enum { TASK_UNUSED = 0, TASK_READY, TASK_BLOCKED, TASK_DEAD } task_state;
 
+typedef struct mutex mutex_t;
+
 typedef struct tcb {
   uintptr_t sp;                 /* saved trap frame while not running */
   const char *name;
-  unsigned prio;
+  unsigned prio;                /* effective priority: base_prio, or higher while inheriting */
+  unsigned base_prio;           /* priority given at task_create */
+  mutex_t *held;                /* mutexes this task owns (linked through mutex.next_held) */
+  mutex_t *waiting_mutex;       /* the mutex a BLOCKED task waits for, or NULL */
   volatile task_state state;
   const void *wait_obj;         /* what a BLOCKED task waits on (NULL: sleep only) */
   int has_deadline;
@@ -47,9 +52,12 @@ void os_panic(const char *what, const char *who, uint64_t value) __attribute__((
 /* Stack use of task i in bytes (deepest point reached, from the painted stack), or -1. */
 long os_stack_used(unsigned i, const char **name);
 
-/* ---- mutex: ownership is handed directly to the highest-priority waiter on unlock. */
-typedef struct { tcb_t *owner; } mutex_t;
-#define MUTEX_INIT { 0 }
+/* ---- mutex: ownership is handed directly to the highest-priority waiter on unlock.
+ * Priority inheritance: while tasks wait on a mutex, its owner runs at the highest of
+ * their priorities (transitively, along a chain of owners that are themselves waiting),
+ * and drops back when it unlocks. Build with -DRGOS_NO_PI to turn this off. */
+struct mutex { tcb_t *owner; mutex_t *next_held; };
+#define MUTEX_INIT { 0, 0 }
 void mutex_lock(mutex_t *m);
 void mutex_unlock(mutex_t *m);
 
@@ -68,6 +76,7 @@ int queue_recv(queue_t *q, uint32_t *v, uint32_t timeout);
 uint64_t irq_save(void);
 void irq_restore(uint64_t saved);
 tcb_t *sched_current(void);
+tcb_t *os_task(unsigned i);          /* task i, or NULL if no such task */
 /* With interrupts off: block the current task on obj (optionally until deadline), switch
  * away, and return once woken. Returns 1 if it woke because the deadline passed. */
 int sched_block(const void *obj, int has_deadline, uint64_t deadline);

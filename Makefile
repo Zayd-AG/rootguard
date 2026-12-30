@@ -37,6 +37,9 @@ ROM_OBJ    := $(patsubst %,build/%.o,$(ROM_SRC))
 OS_OBJ     := $(patsubst %,build/os/%.o,$(OS_SRC))
 # Same OS with an extra task that overflows its stack (for the stack-guard test).
 OVF_OBJ    := $(patsubst build/os/os/app.c.o,build/ovf/os/app.c.o,$(OS_OBJ))
+# The priority-inversion scenario, with priority inheritance (pi) and without (nopi).
+INV_OBJ    := $(patsubst build/os/%,build/inv/%,$(OS_OBJ))
+NOPI_OBJ   := $(patsubst build/os/%,build/nopi/%,$(OS_OBJ))
 
 LOAD_ADDR ?= 0x80200000
 # Development signing key: generated on first build, git-ignored (keys/*.key).
@@ -50,7 +53,8 @@ QEMU_ARGS := -machine virt -nographic -bios none \
 .PHONY: all run debug gdb check demo-test clean disasm fuzz fuzz-diff fuzz-mutants prove
 .SECONDARY:
 
-all: build/rom.flash build/image.flash build/os_overflow.bin
+all: build/rom.flash build/image.flash build/os_overflow.bin build/os_inversion.bin \
+     build/os_inversion_nopi.bin
 
 build/%.S.o: %.S
 	@mkdir -p $(dir $@)
@@ -76,6 +80,22 @@ build/ovf/os/app.c.o: os/app.c rom/*.h os/*.h
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -Ios -DRGOS_DEMO_OVERFLOW -c $< -o $@
 
+build/inv/%.S.o: %.S
+	@mkdir -p $(dir $@)
+	$(CC) $(ASFLAGS) -c $< -o $@
+
+build/inv/%.c.o: %.c rom/*.h os/*.h $(KEY_H)
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -Ios -DRGOS_DEMO_INVERSION -c $< -o $@
+
+build/nopi/%.S.o: %.S
+	@mkdir -p $(dir $@)
+	$(CC) $(ASFLAGS) -c $< -o $@
+
+build/nopi/%.c.o: %.c rom/*.h os/*.h $(KEY_H)
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -Ios -DRGOS_DEMO_INVERSION -DRGOS_NO_PI -c $< -o $@
+
 build/rom.elf: $(ROM_OBJ) link/rom.ld
 	$(CC) $(LDFLAGS) -Wl,-T,link/rom.ld -Wl,-Map,build/rom.map $(ROM_OBJ) -o $@
 	@$(SIZE) $@
@@ -86,6 +106,12 @@ build/os.elf: $(OS_OBJ) link/os.ld
 
 build/os_overflow.elf: $(OVF_OBJ) link/os.ld
 	$(CC) $(LDFLAGS) -Wl,-T,link/os.ld $(OVF_OBJ) -o $@
+
+build/os_inversion.elf: $(INV_OBJ) link/os.ld
+	$(CC) $(LDFLAGS) -Wl,-T,link/os.ld $(INV_OBJ) -o $@
+
+build/os_inversion_nopi.elf: $(NOPI_OBJ) link/os.ld
+	$(CC) $(LDFLAGS) -Wl,-T,link/os.ld $(NOPI_OBJ) -o $@
 
 build/%.bin: build/%.elf
 	$(OBJCOPY) -O binary $< $@

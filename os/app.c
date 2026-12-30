@@ -8,7 +8,8 @@
  *   prio 1  spinner    never yields: only preemption lets heartbeat (same priority) run
  *   prio 0  idle       wfi
  * All output goes through one mutex, so lines never interleave mid-line.
- * Build with -DRGOS_DEMO_OVERFLOW to add a task that runs off the end of its stack. */
+ * Build with -DRGOS_DEMO_OVERFLOW to add a task that runs off the end of its stack, or
+ * -DRGOS_DEMO_INVERSION to run the priority-inversion scenario instead of the demo. */
 #include "kernel.h"
 #include "uart.h"
 
@@ -175,6 +176,70 @@ static void overflow(void *arg) {
 }
 #endif
 
+#ifdef RGOS_DEMO_INVERSION
+/* The textbook priority inversion. pi_low (prio 1) takes the lock and needs 5 ticks of
+ * CPU to finish with it. pi_high (prio 6) then wants the lock, and pi_mid (prio 5) starts
+ * 100 ticks of CPU-bound work that doesn't touch the lock. Without inheritance pi_mid
+ * outranks pi_low, so pi_low can't finish and pi_high waits for all of pi_mid's work.
+ * With inheritance pi_low runs at prio 6 while pi_high waits, finishes, and pi_high gets
+ * the lock about 5 ticks later. */
+static mutex_t g_lock = MUTEX_INIT;
+static volatile unsigned g_low_peak_prio;
+
+/* Spin until this task has seen `n` tick boundaries while running: about n ticks of its
+ * own CPU time, however long it is preempted in between. */
+static void burn_own_ticks(unsigned n) {
+  uint64_t last = os_ticks();
+  while (n) {
+    uint64_t t = os_ticks();
+    if (t != last) { last = t; --n; }
+    unsigned p = sched_current()->prio;
+    if (p > g_low_peak_prio) g_low_peak_prio = p;
+  }
+}
+
+static void pi_low(void *arg) {
+  (void)arg;
+  mutex_lock(&g_lock);
+  g_low_peak_prio = sched_current()->prio;
+  burn_own_ticks(5);
+  mutex_unlock(&g_lock);
+  log_begin("pi_low");
+  uart_puts("held the lock for 5 ticks of CPU; ran at priority up to ");
+  uart_put_dec(g_low_peak_prio);
+  uart_puts(", now back at ");
+  uart_put_dec(sched_current()->prio);
+  log_end();
+}
+
+static void pi_high(void *arg) {
+  (void)arg;
+  task_sleep(1);                  /* pi_low takes the lock first */
+  uint64_t t0 = os_ticks();
+  mutex_lock(&g_lock);
+  uint64_t waited = os_ticks() - t0;
+  mutex_unlock(&g_lock);
+  log_begin("pi_high");
+  uart_puts("waited ");
+  uart_put_dec(waited);
+  uart_puts(" ticks for the lock");
+#ifdef RGOS_NO_PI
+  uart_puts(" (priority inheritance off)");
+#endif
+  log_end();
+}
+
+static void pi_mid(void *arg) {
+  (void)arg;
+  task_sleep(1);                  /* wakes on the same tick as pi_high, runs once it blocks */
+  uint64_t end = os_ticks() + 100;
+  while (os_ticks() < end) {}
+  log_begin("pi_mid");
+  uart_puts("finished 100 ticks of work");
+  log_end();
+}
+#endif
+
 void os_main(uint64_t measurement_ptr);
 void os_main(uint64_t measurement_ptr) {
   if (measurement_ptr) {          /* copy it out of the ROM's RAM before anything else */
@@ -186,6 +251,12 @@ void os_main(uint64_t measurement_ptr) {
   uart_put_dec(1000 / RGOS_TICK_HZ);
   uart_puts(" ms\n");
   task_create("idle", idle, 0, 0);          /* index 0: runs first, then the tick preempts it */
+#ifdef RGOS_DEMO_INVERSION
+  task_create("pi_low", pi_low, 0, 1);
+  task_create("pi_high", pi_high, 0, 6);
+  task_create("pi_mid", pi_mid, 0, 5);
+  os_start();
+#endif
   task_create("attest", attest, 0, 4);
   task_create("producer", producer, 0, 3);
   task_create("consumer", consumer, 0, 2);

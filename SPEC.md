@@ -222,7 +222,7 @@ Estimates assume about 10–15 hours per week.
 - [x] Context switch between two tasks (cooperative `yield` first, then preemptive). *(One trap path for both: `ecall` and the timer interrupt.)*
 - [x] Priority scheduler, sleep, mutex, message queue, and stack canaries.
 - [x] The demo app, including the `attest` task printing the ROM's measurement.
-- **Done when:** the demo runs for 60 s in QEMU with no canary trips, and a test checks the interleaving output. **Done:** `make demo-test` passes 16/16 checks over 60 s, and `make check` adds a test that a deliberate overflow trips the canary. See `docs/R6_NOTES.md`.
+- **Done when:** the demo runs for 60 s in QEMU with no canary trips, and a test checks the interleaving output. **Done:** `make demo-test` passes 16/16 checks over 60 s, and `make check` adds a test that a deliberate overflow trips the canary. See `docs/R6_NOTES.md`. **Stretch done:** priority inheritance (inversion test: the high-priority task waits 4 ticks with it, 104 without).
 
 ### R7 — Test suite, CI, write-up (2–3 days)
 - [ ] All Section 6.3 tests in pytest. `make test` runs them.

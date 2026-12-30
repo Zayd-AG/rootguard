@@ -160,5 +160,15 @@ PAYLOAD=build/os_overflow.bin image overflow dev --; flash overflow; boot overfl
 expect overflow "rgOS PANIC stack canary: overflow"
 expect overflow "overflow: recursing past the end of my stack" "beat 3"
 
+# ---- priority inversion: pi_low holds a lock pi_high wants while pi_mid burns 100 ticks.
+# With inheritance pi_high gets the lock in about pi_low's 5 ticks of work; without it,
+# pi_high waits out pi_mid too. Both builds run, so the test shows the fix is what matters.
+PAYLOAD=build/os_inversion.bin image inv_pi dev --; flash inv_pi; boot inv_pi "$T/inv_pi.flash"
+expect inv_pi "pi_high: waited [0-9] ticks for the lock" "PANIC"
+expect inv_pi "pi_low: held the lock for 5 ticks of CPU; ran at priority up to 6, now back at 1"
+PAYLOAD=build/os_inversion_nopi.bin image inv_nopi dev --; flash inv_nopi; boot inv_nopi "$T/inv_nopi.flash"
+expect inv_nopi "pi_high: waited 1[0-9][0-9] ticks for the lock (priority inheritance off)" "PANIC"
+expect inv_nopi "ran at priority up to 1, now back at 1"
+
 echo "---- $pass passed, $fail failed"
 [ "$fail" -eq 0 ]
